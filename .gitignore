@@ -1,0 +1,2 @@
+# Running the ci/ checks and their tests by hand leaves bytecode behind.
+__pycache__/

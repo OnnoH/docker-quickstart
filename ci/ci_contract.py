@@ -16,7 +16,9 @@ Each check carries the number of the criterion it covers:
   AC-4  There is no tests job: this repository has no executable code to test.
 
 The ci-contract job runs this script and nothing else, so the checks for
-renovate.json (ONN-23) run from here too; see ci/renovate_contract.py.
+renovate.json (ONN-23) run from here too; see ci/renovate_contract.py, and so
+do the tests that pin the scope of those checks; see
+ci/test_renovate_contract.py.
 """
 
 import pathlib
@@ -103,7 +105,13 @@ else:
     print(f"\nAll {len(jobs)} jobs match the acceptance criteria.")
 
 print()
-sys.stdout.flush()  # the child writes to the same stream
+sys.stdout.flush()  # the children write to the same stream
 renovate = subprocess.run([sys.executable, str(ROOT / "ci" / "renovate_contract.py")])
 
-sys.exit(1 if failures or renovate.returncode else 0)
+print()
+sys.stdout.flush()
+tests = subprocess.run(
+    [sys.executable, str(ROOT / "ci" / "test_renovate_contract.py")]
+)
+
+sys.exit(1 if failures or renovate.returncode or tests.returncode else 0)
