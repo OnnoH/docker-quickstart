@@ -1,11 +1,19 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
+  "timezone": "Europe/Amsterdam",
+  "schedule": ["before 6am on monday"],
+  "dependencyDashboard": false,
+  "vulnerabilityAlerts": {
+    "description": "A security update does not wait for the weekly window.",
+    "schedule": ["at any time"]
+  },
   "packageRules": [
     {
-      "description": "Merge minor, patch, pin and digest updates once CI is green; majors wait for a maintainer.",
-      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
-      "automerge": true
+      "description": "Every GitHub Actions update in one pull request, majors included.",
+      "matchManagers": ["github-actions"],
+      "groupName": "github-actions",
+      "separateMajorMinor": false
     }
   ]
 }

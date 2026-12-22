@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that renovate.json still matches the acceptance criteria of ONN-23.
+"""Check that renovate.json still matches the acceptance criteria it carries.
 
 Run it from the repository root:
 
@@ -9,18 +9,26 @@ The ci-contract job reaches it through ci/ci_contract.py; the workflow itself
 is the board's and stays untouched. Each check carries the issue and the
 number of the criterion it covers:
 
-  ONN-23 AC-1  renovate.json sits at the repository root and holds the
-               configuration the board agreed on.
-  ONN-23 AC-2  renovate-config-validator accepts that file.
-  ONN-23 AC-4  nothing under .github/ changes along with it; the workflows,
-               CODEOWNERS and the Dependabot configuration are the board's.
+  ONN-23  AC-1  renovate.json sits at the repository root and holds the
+                configuration the board agreed on.
+  ONN-23  AC-2  renovate-config-validator accepts that file.
+  ONN-23  AC-4  nothing under .github/ changes along with it; the workflows,
+                CODEOWNERS and the Dependabot configuration are the board's.
+  ONN-627 AC-1  every GitHub Actions update comes as one pull request.
+  ONN-627 AC-2  Renovate opens pull requests once a week, security updates at
+                any time.
+  ONN-627 AC-3  there is no Dependency Dashboard issue.
+  ONN-627 AC-4  nothing automerges: the ruleset on main wants QA's approval,
+                so automerge never worked.
+  ONN-627 AC-6  the validator check above is the same in all seven OnnoH
+                repositories.
 
-AC-4 is about a change to renovate.json, so it is only checked on a pull
-request that changes renovate.json (ONN-600). A pull request that leaves
+ONN-23 AC-4 is about a change to renovate.json, so it is only checked on a
+pull request that changes renovate.json (ONN-600). A pull request that leaves
 renovate.json alone - a Renovate bump of an action pin, say - is outside this
 criterion, and .github/ there is the board's through .github/CODEOWNERS, which
 makes the board the required reviewer. ci/test_renovate_contract.py pins that
-scope.
+scope and the ONN-627 checks below.
 """
 
 import json
@@ -33,19 +41,27 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "renovate.json"
 
-# The configuration as the issue spells it out. This duplication is the point:
+# The configuration as the issues spell it out. This duplication is the point:
 # the expected value lives in the check, not in the file under test.
 EXPECTED = {
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
     "extends": ["config:recommended"],
+    "timezone": "Europe/Amsterdam",
+    "schedule": ["before 6am on monday"],
+    "dependencyDashboard": False,
+    "vulnerabilityAlerts": {
+        "description": "A security update does not wait for the weekly window.",
+        "schedule": ["at any time"],
+    },
     "packageRules": [
         {
             "description": (
-                "Merge minor, patch, pin and digest updates once CI is green; "
-                "majors wait for a maintainer."
+                "Every GitHub Actions update in one pull request, majors "
+                "included."
             ),
-            "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
-            "automerge": True,
+            "matchManagers": ["github-actions"],
+            "groupName": "github-actions",
+            "separateMajorMinor": False,
         }
     ],
 }
@@ -53,17 +69,77 @@ EXPECTED = {
 failures = []
 
 
-def check(ac, description, ok):
+def check(issue, ac, description, ok):
     status = "PASS" if ok else "FAIL"
-    print(f"{status} [ONN-23 {ac}] {description}")
+    print(f"{status} [{issue} {ac}] {description}")
     if not ok:
-        failures.append(f"[ONN-23 {ac}] {description}")
+        failures.append(f"[{issue} {ac}] {description}")
 
 
 def git(*args):
     return subprocess.run(
         ["git", *args], cwd=ROOT, capture_output=True, text=True
     )
+
+
+# --------------------------------------------------------------------------
+# ONN-627: what the configuration has to say, as predicates the tests drive
+# with a config of their own, so a check that passes anything cannot hide.
+# --------------------------------------------------------------------------
+
+
+def actions_group_rule(config):
+    """The package rule that puts every GitHub Actions update in one PR.
+
+    AC-1 asks for a packageRules entry with matchManagers ["github-actions"]
+    and a groupName, majors included. separateMajorMinor is false in it, so a
+    major does not split off into a branch of its own.
+    """
+    for rule in config.get("packageRules") or []:
+        if rule.get("matchManagers") != ["github-actions"]:
+            continue
+        if not rule.get("groupName"):
+            continue
+        if rule.get("separateMajorMinor") is not False:
+            continue
+        return rule
+    return None
+
+
+def opens_pull_requests_weekly(config):
+    """AC-2: a schedule, read in the board's own timezone."""
+    return bool(config.get("schedule")) and config.get("timezone") == "Europe/Amsterdam"
+
+
+def security_updates_at_any_time(config):
+    """AC-2: a vulnerability fix does not wait for the weekly window."""
+    alerts = config.get("vulnerabilityAlerts")
+    if not isinstance(alerts, dict):
+        return False
+    return alerts.get("schedule") == ["at any time"]
+
+
+def dependency_dashboard_disabled(config):
+    """AC-3: no Dependency Dashboard issue."""
+    return config.get("dependencyDashboard") is False
+
+
+def automerge_mentioned(config):
+    """AC-4: automerge appears nowhere, whatever it is set to."""
+
+    def walk(node):
+        if isinstance(node, dict):
+            return "automerge" in node or any(walk(value) for value in node.values())
+        if isinstance(node, list):
+            return any(walk(item) for item in node)
+        return False
+
+    return walk(config)
+
+
+# --------------------------------------------------------------------------
+# ONN-23 AC-4: which paths a change to renovate.json may touch
+# --------------------------------------------------------------------------
 
 
 def ac4_applies(changed_paths):
@@ -105,38 +181,59 @@ def comparison_base():
 
 
 def main():
-    # AC-1 the file is there and says what it is supposed to say.
-    check("AC-1", "renovate.json sits at the repository root", CONFIG.is_file())
+    # ONN-23 AC-1 the file is there and says what it is supposed to say.
+    check("ONN-23", "AC-1", "renovate.json sits at the repository root",
+          CONFIG.is_file())
 
+    config = None
     if CONFIG.is_file():
         try:
             config = json.loads(CONFIG.read_text())
         except json.JSONDecodeError as error:
-            config = None
             print(f"renovate.json is not valid JSON: {error}")
-        check("AC-1", "renovate.json holds the configuration the board agreed on",
+        check("ONN-23", "AC-1",
+              "renovate.json holds the configuration the board agreed on",
               config == EXPECTED)
         if config is not None and config != EXPECTED:
             print("  expected:", json.dumps(EXPECTED, sort_keys=True))
             print("  found:   ", json.dumps(config, sort_keys=True))
 
-    # AC-2 Renovate's own validator accepts it. The validator is the only thing
-    # that can say whether Renovate will read the file at all.
+    # ONN-627 the four things that make Renovate quieter.
+    if config is not None:
+        rule = actions_group_rule(config)
+        check("ONN-627", "AC-1",
+              "a package rule groups every GitHub Actions update, majors "
+              "included", rule is not None)
+        check("ONN-627", "AC-2",
+              "Renovate opens pull requests on a schedule, in Europe/Amsterdam",
+              opens_pull_requests_weekly(config))
+        check("ONN-627", "AC-2",
+              "a security update does not wait for that window",
+              security_updates_at_any_time(config))
+        check("ONN-627", "AC-3", "the Dependency Dashboard is off",
+              dependency_dashboard_disabled(config))
+        check("ONN-627", "AC-4", "nothing automerges",
+              not automerge_mentioned(config))
+
+    # ONN-23 AC-2 and ONN-627 AC-6: Renovate's own validator accepts the file.
+    # The validator is the only thing that can say whether Renovate will read
+    # it at all, and the same command runs in all seven OnnoH repositories.
     if shutil.which("npx") is None:
-        check("AC-2", "npx is available to run renovate-config-validator", False)
+        check("ONN-23", "AC-2",
+              "npx is available to run renovate-config-validator", False)
     else:
         validator = subprocess.run(
             ["npx", "--yes", "--package", "renovate",
              "renovate-config-validator", "renovate.json"],
             cwd=ROOT, capture_output=True, text=True,
         )
-        check("AC-2", "renovate-config-validator accepts renovate.json",
+        check("ONN-23", "AC-2", "renovate-config-validator accepts renovate.json",
               validator.returncode == 0)
         if validator.returncode != 0:
             print(validator.stdout)
             print(validator.stderr)
 
-    # AC-4 a change to renovate.json leaves .github/ alone.
+    # ONN-23 AC-4 a change to renovate.json leaves .github/ alone.
     base = comparison_base()
     if base is None:
         print("NOTE [ONN-23 AC-4] no pull request to compare against, "
@@ -144,7 +241,8 @@ def main():
     else:
         diff = git("diff", "--name-only", base, "HEAD")
         if diff.returncode != 0:
-            check("AC-4", f"the tree can be compared against {base}", False)
+            check("ONN-23", "AC-4", f"the tree can be compared against {base}",
+                  False)
             print(diff.stderr)
         else:
             changed = [path for path in diff.stdout.splitlines() if path]
@@ -153,9 +251,10 @@ def main():
                       "alone, so AC-4 does not apply to it")
             else:
                 touched = changed_under_github(changed)
-                check("AC-4", "no file under .github/ changes along with "
-                      "renovate.json" +
-                      (": " + ", ".join(touched) if touched else ""), not touched)
+                check("ONN-23", "AC-4", "no file under .github/ changes along "
+                      "with renovate.json" +
+                      (": " + ", ".join(touched) if touched else ""),
+                      not touched)
 
     if failures:
         print(f"\n{len(failures)} check(s) failed:")
