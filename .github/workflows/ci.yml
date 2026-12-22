@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '26'
 
@@ -74,6 +74,20 @@ jobs:
           --build-arg ARCH=x86_64
           "$RUNNER_TEMP/alpine"
 
+      # Exercise 8 builds its application inside the image, so the reader makes
+      # an empty build context for it (see exercises/exercise-8/README.md). This
+      # build is what exercises the node base image of Dockerfile.react, so a
+      # major Node update cannot be merged untested (ONN-611).
+      - name: Prepare the exercise 8 build context
+        run: mkdir -p "$RUNNER_TEMP/react"
+
+      - name: AC-2 build exercise 8 react image
+        run: >-
+          docker build
+          --tag react-app:ci
+          --file exercises/exercise-8/Dockerfile.react
+          "$RUNNER_TEMP/react"
+
   secret-scan:
     name: secret scan (AC-3)
     runs-on: ubuntu-latest
@@ -97,7 +111,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.15'
 

@@ -9,7 +9,7 @@ Each check carries the number of the criterion it covers:
 
   AC-1  Markdown and the exercise HTML are linted on every push and pull
         request, and a lint error fails the check.
-  AC-2  Both exercise images are built on every push and pull request, and a
+  AC-2  The exercise images are built on every push and pull request, and a
         build failure fails the check.
   AC-3  gitleaks runs on every push and pull request and a finding fails the
         check.
@@ -81,12 +81,20 @@ check("AC-1", "htmlhint has a configuration in the repository",
 
 # Every Dockerfile shipped with the exercises has to be built, not just the two
 # that existed when this check was written.
+#
+# One exception, named here so that leaving it out stays a decision and not an
+# oversight: exercise 8's Java image clones spring-petclinic and runs a full
+# Maven build against a snapshot jar name pinned in the Dockerfile, so a CI
+# build of it would fail on upstream's release schedule rather than on a change
+# in this repository.
+NOT_BUILT_IN_CI = {"exercises/exercise-8/Dockerfile.java"}
+
 dockerfiles = sorted(
     path.relative_to(ROOT).as_posix()
-    for path in ROOT.glob("exercises/exercise-[67]/Dockerfile.*")
+    for path in ROOT.glob("exercises/exercise-*/Dockerfile.*")
 )
-check("AC-2", "the exercise Dockerfiles are still there", len(dockerfiles) == 3)
-for dockerfile in dockerfiles:
+check("AC-2", "the exercise Dockerfiles are still there", len(dockerfiles) == 5)
+for dockerfile in sorted(set(dockerfiles) - NOT_BUILT_IN_CI):
     check("AC-2", f"a job builds {dockerfile}",
           some_job_runs(rf"docker build.*{re.escape(dockerfile)}"))
 
